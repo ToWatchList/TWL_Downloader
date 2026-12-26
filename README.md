@@ -154,6 +154,8 @@ When enabled, the downloader will:
 
 This is useful if you primarily watch videos on landscape displays and want to automatically filter out portrait-oriented content like TikTok videos, Instagram Reels, or YouTube Shorts that were filmed vertically.
 
+When tallscreen videos are not skipped, they are downloaded in the best non-AV1 format available (usually VP9). Some hardware decoders, including the Vero V's, hang on tall AV1 video and play audio with no picture. Wide videos are unaffected and still use AV1 when it is the best format.
+
 ### Fixing Malformed NFO Files
 
 If you have existing NFO files that are malformed (causing XML parsing errors in Jellyfin, Kodi, or other media centers), you can regenerate them by setting:

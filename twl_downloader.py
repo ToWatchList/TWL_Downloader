@@ -321,6 +321,18 @@ def is_tallscreen_video(info_dict):
     return False
 
 
+def select_format(info_dict):
+    """Returns the yt-dlp format selector for a video.
+
+    Tallscreen videos avoid AV1: the Vero V's hardware decoder hangs on portrait
+    AV1 with a tiled layout (which YouTube uses), playing audio with no picture.
+    VP9, H.264 and HEVC decode fine. AV1 remains the last resort if nothing else exists.
+    """
+    if is_tallscreen_video(info_dict):
+        return "bestvideo[vcodec!^=av01]+bestaudio/best[vcodec!^=av01]/bestvideo+bestaudio/best"
+    return "bestvideo+bestaudio/best"
+
+
 def download_video(url, info_dict, config):
     """Downloads a single video using yt-dlp with DRM/SABR protection detection."""
     title = info_dict.get("title", "Unknown Title")
@@ -385,7 +397,7 @@ def download_video(url, info_dict, config):
         })
 
     # Accept webm format if needed to bypass DRM/SABR
-    ydl_format = "bestvideo+bestaudio/best"
+    ydl_format = select_format(info_dict)
 
     ydl_opts = {
         "format": ydl_format,

@@ -32,7 +32,8 @@ def test_get_videos_from_api_success(mocker):
     twl_downloader.get_videos_from_api("fake_key", 15)
 
     requests.get.assert_called_once_with(
-        "https://towatchlist.com/api/v1/marks?since=-15days&uid=fake_key"
+        "https://towatchlist.com/api/v1/marks?since=-15days&uid=fake_key",
+        timeout=(10, 30),
     )
 
 
@@ -236,3 +237,32 @@ def test_skip_sabr_drm_downloads_flag(mock_yt_dlp):
 
     # Verify that yt-dlp was actually called (download proceeded)
     mock_yt_dlp.assert_called()
+
+
+@pytest.mark.parametrize(
+    "dimensions, available, expected",
+    [
+        # Tall: AV1 is avoided even though it is ranked best
+        ((1080, 1920), ["vp9", "av01.0.08M.08"], "vp9"),
+        # Tall with nothing but AV1: still downloads
+        ((1080, 1920), ["av01.0.08M.08"], "av01.0.08M.08"),
+        # Wide, square and unknown dimensions: best video as normal
+        ((1920, 1080), ["vp9", "av01.0.08M.08"], "av01.0.08M.08"),
+        ((1080, 1080), ["vp9", "av01.0.08M.08"], "av01.0.08M.08"),
+        ((None, None), ["vp9", "av01.0.08M.08"], "av01.0.08M.08"),
+    ],
+)
+def test_select_format_avoids_av1_only_for_tallscreen(dimensions, available, expected):
+    """Run the selector through yt-dlp itself (formats are listed worst to best)."""
+    width, height = dimensions
+    selector = twl_downloader.select_format({"width": width, "height": height})
+    formats = [
+        {"format_id": f"v{i}", "url": "http://x", "ext": "mp4", "vcodec": codec, "acodec": "none"}
+        for i, codec in enumerate(available)
+    ]
+    formats.append({"format_id": "a", "url": "http://x", "ext": "webm", "vcodec": "none", "acodec": "opus"})
+    ydl = twl_downloader.yt_dlp.YoutubeDL({"quiet": True})
+    chosen = list(ydl.build_format_selector(selector)(
+        {"formats": formats, "has_merged_format": False, "incomplete_formats": False}
+    ))
+    assert chosen[0]["vcodec"] == expected
