@@ -266,3 +266,65 @@ def test_select_format_avoids_av1_only_for_tallscreen(dimensions, available, exp
         {"formats": formats, "has_merged_format": False, "incomplete_formats": False}
     ))
     assert chosen[0]["vcodec"] == expected
+
+
+COOKIE_CONFIG = {
+    "youtube_cookies_file": "/config/cookies.txt",
+    "sponsorblock_categories": [],
+    "js_runtimes": ["deno"],
+    "remote_components": "ejs:github",
+    "po_token": None,
+}
+
+
+def ydl_blocked_when(blocked):
+    """Returns a YoutubeDL stand-in that raises whenever blocked(opts) is true."""
+
+    def create(opts):
+        ydl = MagicMock()
+        ctx = ydl.__enter__.return_value
+        ydl.__exit__.return_value = None
+        if blocked(opts):
+            error = Exception("Sign in to confirm you're not a bot")
+            ctx.extract_info.side_effect = error
+            ctx.download.side_effect = error
+        else:
+            ctx.extract_info.return_value = {"id": "test_id", "title": "Test Video"}
+        return ydl
+
+    return create
+
+
+@patch("os.path.isfile", return_value=True)
+@patch("twl_downloader.yt_dlp.YoutubeDL")
+def test_metadata_falls_back_when_cookies_are_blocked(mock_yt_dlp, _isfile):
+    mock_yt_dlp.side_effect = ydl_blocked_when(lambda opts: "cookiefile" in opts)
+    info = twl_downloader.get_video_metadata("http://example.com/video", COOKIE_CONFIG)
+    assert info["_no_cookies"] is True
+    assert mock_yt_dlp.call_count == 2
+
+
+@patch("os.path.isfile", return_value=True)
+@patch("twl_downloader.yt_dlp.YoutubeDL")
+def test_metadata_uses_cookies_when_anonymous_is_blocked(mock_yt_dlp, _isfile):
+    mock_yt_dlp.side_effect = ydl_blocked_when(lambda opts: "cookiefile" not in opts)
+    info = twl_downloader.get_video_metadata("http://example.com/video", COOKIE_CONFIG)
+    assert info["id"] == "test_id"
+    assert "_no_cookies" not in info
+
+
+@patch("os.path.isfile", return_value=True)
+@patch("twl_downloader.yt_dlp.YoutubeDL")
+def test_metadata_gives_up_when_both_are_blocked(mock_yt_dlp, _isfile):
+    mock_yt_dlp.side_effect = ydl_blocked_when(lambda opts: True)
+    assert twl_downloader.get_video_metadata("http://example.com/video", COOKIE_CONFIG) is None
+    assert mock_yt_dlp.call_count == 2
+
+
+@patch("os.path.isfile", return_value=True)
+@patch("twl_downloader.yt_dlp.YoutubeDL")
+def test_download_falls_back_when_cookies_are_blocked(mock_yt_dlp, _isfile):
+    mock_yt_dlp.side_effect = ydl_blocked_when(lambda opts: "cookiefile" in opts)
+    twl_downloader.download_video("http://example.com/video", {"id": "test_id", "title": "T"}, COOKIE_CONFIG)
+    assert "cookiefile" in mock_yt_dlp.call_args_list[0][0][0]
+    assert "cookiefile" not in mock_yt_dlp.call_args_list[1][0][0]

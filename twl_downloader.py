@@ -233,13 +233,15 @@ def get_video_metadata(url, config):
                 logging.info(f"Retrying without cookies for {url}")
                 logging.debug(f"DRM/SABR detected with cookies, attempting workaround")
                 warning_messages.clear()
-                ydl_opts_no_cookies = {
-                    "quiet": False,
-                    "skip_download": True,
-                    "logger": WarningLogger(),
-                }
-                with yt_dlp.YoutubeDL(ydl_opts_no_cookies) as ydl:
-                    info = ydl.extract_info(url, download=False)
+                ydl_opts_no_cookies = {k: v for k, v in ydl_opts.items() if k != "cookiefile"}
+                try:
+                    with yt_dlp.YoutubeDL(ydl_opts_no_cookies) as ydl:
+                        info = ydl.extract_info(url, download=False)
+                except Exception as e:
+                    # Blocked without cookies: keep the restricted metadata we got with them
+                    logging.warning(f"Metadata fetch without cookies failed for {url}: {e}")
+                    info['_drm_sabr_detected'] = True
+                    return info
 
                 # Check again for DRM/SABR
                 drm_sabr_still_detected = any(
@@ -297,6 +299,13 @@ def get_video_metadata(url, config):
     except DRMProtectionError:
         raise  # Re-raise DRM errors (though we shouldn't hit this anymore)
     except Exception as e:
+        if use_cookies:
+            # YouTube sometimes blocks requests with cookies and sometimes without; try both
+            logging.warning(f"Metadata fetch with cookies failed for {url}, retrying without: {e}")
+            info = get_video_metadata(url, {**config, "youtube_cookies_file": None})
+            if info:
+                info['_no_cookies'] = True
+            return info
         logging.warning(f"Could not fetch metadata for {url}. Reason: {e}")
         return None
 
@@ -462,6 +471,7 @@ def download_video(url, info_dict, config):
                     return
             except Exception as e_nosub:
                 logging.error(f"Download also failed without subtitles. Reason: {e_nosub}")
+                ydl_opts = ydl_opts_nosub
                 # Fall through to regular error handling
 
         # Retry with tv client if nsig extraction failed
@@ -494,6 +504,17 @@ def download_video(url, info_dict, config):
             except Exception as e_mweb:
                 logging.error(f"Download also failed with mweb + PO token. Reason: {e_mweb}")
                 # Fall through to regular error handling
+
+        if use_cookies:
+            logging.warning(f"Download failed with cookies, retrying without: {e}")
+            ydl_opts_no_cookies = {k: v for k, v in ydl_opts.items() if k not in ("cookiefile", "extractor_args")}
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts_no_cookies) as ydl:
+                    ydl.download([url])
+                    logging.info("Successfully downloaded without cookies")
+                    return
+            except Exception as e_no_cookies:
+                logging.error(f"Download also failed without cookies. Reason: {e_no_cookies}")
 
         logging.error(f"Failed to download '{title}'. Reason: {e}")
         raise DownloadError(f"Failed to download: {e}")
@@ -671,41 +692,6 @@ def get_files_matching_video_id(video_id, download_dir):
     """Finds any files in download_dir that contain the video_id in their filename (glob '*video_id*')."""
     pattern = os.path.join(download_dir, f"*{video_id}*")
     return glob.glob(pattern)
-
-
-def process_video(url, config):
-    """Main processing function for each video."""
-    video_id = url.split("v=")[-1]
-    video_files = get_all_files_for_video_id(video_id, config["download_location"])
-
-    # Check if video is already downloaded
-    video_file = find_video_file_for_id(video_id, config["download_location"])
-    if video_file:
-        logging.info(f"Video already downloaded: {video_file}")
-        return
-
-    # Fetch video metadata from API
-    video_info = None
-    twl_video_info = None
-    try:
-        video_info = get_video_metadata(url, config)
-        twl_video_info = next(
-            (item for item in get_videos_from_api(config["api_key"], config["lookback_days"]) if item["video_id"] == video_id),
-            None
-        )
-    except Exception as e:
-        logging.error(f"Failed to fetch video info. Reason: {e}")
-        return
-
-    # Download the video
-    if video_info:
-        download_video(url, video_info, config)
-
-    # Post-processing: Set file modification time and create NFO file
-    if video_file and video_info:
-        set_file_modification_time(video_file, video_info)
-        if config["write_nfo_files"]:
-            create_nfo_file(video_file, twl_video_info, video_info, config)
 
 
 def main():

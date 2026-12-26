@@ -53,7 +53,7 @@ To download age-restricted or private videos that require a login, you can provi
    YOUTUBE_COOKIES_FILE=/config/cookies.txt
    ```
 
-Now, when you run the application, it will automatically use these cookies for YouTube downloads.
+Now, when you run the application, it will try these cookies first for YouTube downloads. YouTube sometimes blocks requests with cookies and sometimes blocks them without, so if a request with cookies fails it is retried without them.
 
 ### External JavaScript (EJS) Support
 

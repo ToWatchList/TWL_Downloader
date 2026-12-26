@@ -4,11 +4,34 @@ IMAGE_NAME="twl-downloader"
 PROJECT_DIR="/home/nick/TWL_Downloader"
 ENV_FILE="$PROJECT_DIR/.env"
 LOCK_FILE="/tmp/twl-build.lock"
+LOG_FILE="/home/nick/twl.log"
 
 # Source .env so SLACK_WEBHOOK_URL is available for notifications below.
 # The same file is passed to the container via --env-file.
 # shellcheck disable=SC1090
 [ -f "$ENV_FILE" ] && set -a && . "$ENV_FILE" && set +a
+
+# Rotate the cron log once it passes 10 MB, keeping 4 compressed copies.
+# copytruncate is needed because cron holds the log open while this runs.
+# The config goes through mktemp as logrotate rejects group-writable configs.
+rotate_log() {
+    local conf
+    conf=$(mktemp) || return 0
+    cat > "$conf" <<EOF
+"$LOG_FILE" {
+    size 10M
+    rotate 4
+    compress
+    copytruncate
+    missingok
+    notifempty
+}
+EOF
+    /usr/sbin/logrotate -s "$LOG_FILE.rotate-state" "$conf" \
+        || echo "WARNING: could not rotate $LOG_FILE" >&2
+    rm -f "$conf"
+}
+rotate_log
 
 notify() {
     [ -n "$SLACK_WEBHOOK_URL" ] || return 0
